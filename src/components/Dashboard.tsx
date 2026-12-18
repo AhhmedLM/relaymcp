@@ -6,6 +6,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  Cloud,
   Copy,
   Cpu,
   Download,
@@ -36,8 +37,9 @@ import {
   McpServerRecord,
   PolicyMode,
 } from '../types';
+import { ColabCloudCard } from './ColabCloudCard';
 
-type TabId = 'devices' | 'servers' | 'control' | 'approvals' | 'keys' | 'audit' | 'download';
+type TabId = 'devices' | 'colab' | 'servers' | 'control' | 'approvals' | 'keys' | 'audit' | 'download';
 
 interface DashboardProps {
   user: User;
@@ -339,6 +341,7 @@ export function Dashboard({
 
   const navItems: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'devices', label: t('navDevices'), icon: Laptop, badge: devices.length },
+    { id: 'colab', label: 'Google Colab', icon: Cloud },
     { id: 'servers', label: t('navServers'), icon: Radio, badge: deviceServers.length },
     { id: 'control', label: t('navControl'), icon: Monitor },
     { id: 'approvals', label: t('navApprovals'), icon: Bell, badge: pendingApprovals.length },
@@ -504,9 +507,16 @@ export function Dashboard({
           </div>
         )}
 
+        {/* DEDICATED GOOGLE COLAB CLOUD TAB */}
+        {tab === 'colab' && (
+          <ColabCloudCard onConnected={(id) => setSelectedDeviceId(id)} />
+        )}
+
         {/* TAB 1: DEVICES */}
         {tab === 'devices' && (
-          <div className="grid gap-6 lg:grid-cols-12">
+          <div className="space-y-6">
+            <ColabCloudCard onConnected={(id) => setSelectedDeviceId(id)} />
+            <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <Plus className="h-4 w-4 text-indigo-400" />
@@ -648,6 +658,7 @@ export function Dashboard({
                 })
               )}
             </div>
+          </div>
           </div>
         )}
 
