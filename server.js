@@ -35,7 +35,7 @@ export function createServerApp({ store, relayBus } = {}) {
       exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
     })
   );
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '24mb' }));
   app.use(express.urlencoded({ extended: false }));
 
   async function requireFirebaseUser(req, res, next) {
@@ -78,7 +78,7 @@ export function createServerApp({ store, relayBus } = {}) {
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
 
   server.on('upgrade', async (req, socket, head) => {
     try {

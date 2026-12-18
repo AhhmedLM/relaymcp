@@ -8,7 +8,7 @@ import { randomId } from './store.js';
  * Swapping to Redis/PubSub later only requires replacing this class.
  */
 export class InMemoryRelayBus {
-  constructor({ store, defaultTimeoutMs = 30_000, hitlTimeoutMs = 90_000 } = {}) {
+  constructor({ store, defaultTimeoutMs = 120_000, hitlTimeoutMs = 150_000 } = {}) {
     this.store = store;
     this.defaultTimeoutMs = defaultTimeoutMs;
     this.hitlTimeoutMs = hitlTimeoutMs;

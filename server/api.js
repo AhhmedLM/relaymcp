@@ -12,33 +12,39 @@ function generatePairingCode() {
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 }
 
-const DEFAULT_COMPUTER_CONTROL_CONFIG = {
-  guiEnabled: true,
-  shellEnabled: true,
-  filesystemEnabled: true,
-  systemEnabled: true,
-  allowedDirs: ['%USERPROFILE%\\Documents', '%USERPROFILE%\\Desktop'],
-  toolPolicies: {
-    system_info: 'allow',
-    window_list: 'allow',
-    fs_list: 'allow',
-    fs_read: 'allow',
-    fs_search: 'allow',
-    clipboard_read: 'allow',
-    screen_capture: 'ask',
-    mouse_move: 'ask',
-    mouse_click: 'ask',
-    mouse_scroll: 'ask',
-    keyboard_type: 'ask',
-    keyboard_hotkey: 'ask',
-    window_focus: 'ask',
-    shell_exec: 'ask',
-    process_list: 'allow',
-    process_kill: 'ask',
-    fs_write: 'ask',
-    clipboard_write: 'ask',
-  },
-};
+function defaultComputerControlConfig(os = 'windows') {
+  const allowedDirs =
+    os === 'windows'
+      ? ['%USERPROFILE%\\Documents', '%USERPROFILE%\\Desktop']
+      : ['/tmp'];
+  return {
+    guiEnabled: true,
+    shellEnabled: true,
+    filesystemEnabled: true,
+    systemEnabled: true,
+    allowedDirs,
+    toolPolicies: {
+      system_info: 'allow',
+      window_list: 'allow',
+      fs_list: 'allow',
+      fs_read: 'allow',
+      fs_search: 'allow',
+      clipboard_read: 'allow',
+      screen_capture: 'ask',
+      mouse_move: 'ask',
+      mouse_click: 'ask',
+      mouse_scroll: 'ask',
+      keyboard_type: 'ask',
+      keyboard_hotkey: 'ask',
+      window_focus: 'ask',
+      shell_exec: 'ask',
+      process_list: 'allow',
+      process_kill: 'ask',
+      fs_write: 'ask',
+      clipboard_write: 'ask',
+    },
+  };
+}
 
 export function createApiRouter({ store, relayBus, requireFirebaseUser }) {
   const router = express.Router();
@@ -115,7 +121,7 @@ export function createApiRouter({ store, relayBus, requireFirebaseUser }) {
         killSwitchActive: false,
         e2eeSalt: session.e2eeSalt || '',
         deviceTokenHash: sha256(deviceToken),
-        computerControlConfig: DEFAULT_COMPUTER_CONTROL_CONFIG,
+        computerControlConfig: defaultComputerControlConfig(session.os),
         lastSeenAt: nowIso,
         createdAt: nowIso,
       });
@@ -212,7 +218,7 @@ export function createApiRouter({ store, relayBus, requireFirebaseUser }) {
         killSwitchActive: false,
         e2eeSalt: randomToken(16),
         deviceTokenHash: sha256(deviceToken),
-        computerControlConfig: DEFAULT_COMPUTER_CONTROL_CONFIG,
+        computerControlConfig: defaultComputerControlConfig(os),
         lastSeenAt: nowIso,
         createdAt: nowIso,
       });
@@ -401,7 +407,7 @@ export function createApiRouter({ store, relayBus, requireFirebaseUser }) {
     return res.json({
       deviceId: req.device.id,
       e2eeSalt: req.device.e2eeSalt || '',
-      computerControlConfig: req.device.computerControlConfig || DEFAULT_COMPUTER_CONTROL_CONFIG,
+      computerControlConfig: req.device.computerControlConfig || defaultComputerControlConfig(req.device.os),
       killSwitchActive: Boolean(req.device.killSwitchActive),
       servers,
     });

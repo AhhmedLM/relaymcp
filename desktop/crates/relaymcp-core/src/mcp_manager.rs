@@ -177,7 +177,7 @@ impl LocalMcpManager {
 
         let mut buf = String::new();
         let read_res = tokio::time::timeout(
-            std::time::Duration::from_secs(25),
+            std::time::Duration::from_secs(110),
             guard.stdout.read_line(&mut buf),
         )
         .await
@@ -198,6 +198,7 @@ impl LocalMcpManager {
         let resp = self
             .http_client
             .post(&cfg.local_url)
+            .timeout(std::time::Duration::from_secs(110))
             .header("Accept", "application/json, text/event-stream")
             .json(req)
             .send()

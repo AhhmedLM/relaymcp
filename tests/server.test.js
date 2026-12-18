@@ -466,6 +466,58 @@ test('End-to-End: Live Rust relaymcp-cli connecting to Cloud Relay, bridging loc
       })
     ).json();
     assert.equal(gwCall.result.content[0].text, 'GATEWAY WORKS');
+
+    // 4. Large (>4MB) base64 binary image round-trip via Computer Control fs_write -> fs_read
+    const rawImageBytes = crypto.randomBytes(3_500_000); // ~4.67MB base64 (exceeds old 4mb limit)
+    const imageB64 = rawImageBytes.toString('base64');
+    const tmpImgPath = path.join('/tmp', `relaymcp-b64-test-${Date.now()}.png`);
+    const writeRes = await fetch(`${baseUrl}/mcp/${devRes.deviceId}/computer-control`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 104,
+        method: 'tools/call',
+        params: {
+          name: 'fs_write',
+          arguments: {
+            path: tmpImgPath,
+            content: `data:image/png;base64,${imageB64}`,
+            encoding: 'base64',
+          },
+        },
+      }),
+    });
+    assert.equal(writeRes.status, 200);
+    const writeBody = await writeRes.json();
+    assert.equal(writeBody.result.isError, false);
+    assert.ok(fs.existsSync(tmpImgPath));
+    assert.deepEqual(fs.readFileSync(tmpImgPath), rawImageBytes);
+
+    const readRes = await (
+      await fetch(`${baseUrl}/mcp/${devRes.deviceId}/computer-control`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 105,
+          method: 'tools/call',
+          params: {
+            name: 'fs_read',
+            arguments: { path: tmpImgPath, encoding: 'base64' },
+          },
+        }),
+      })
+    ).json();
+    assert.equal(readRes.result.isError, false);
+    assert.equal(readRes.result.content[0].text, imageB64);
+    fs.rmSync(tmpImgPath, { force: true });
   } finally {
     if (rustProc) rustProc.kill('SIGKILL');
     fs.rmSync(tmpCfgPath, { force: true });

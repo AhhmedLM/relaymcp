@@ -1,5 +1,6 @@
 use crate::policy::PolicyEngine;
 use crate::protocol::{ComputerControlConfig, JsonRpcRequest, JsonRpcResponse, McpToolSummary};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -170,24 +171,26 @@ impl ComputerControlMcp {
                 }),
                 json!({
                     "name": "fs_read",
-                    "description": "Read a UTF-8 text file inside an allowed sandbox directory.",
+                    "description": "Read a file inside an allowed sandbox directory as UTF-8 text or base64 (for images/binary files).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "path": { "type": "string" },
-                            "maxBytes": { "type": "integer", "default": 65536 }
+                            "maxBytes": { "type": "integer", "default": 65536 },
+                            "encoding": { "type": "string", "enum": ["utf8", "base64"], "default": "utf8" }
                         },
                         "required": ["path"]
                     }
                 }),
                 json!({
                     "name": "fs_write",
-                    "description": "Write UTF-8 text content to a file inside an allowed sandbox directory.",
+                    "description": "Write UTF-8 text or decoded base64 bytes (raw or data URI) to a file inside an allowed sandbox directory.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "path": { "type": "string" },
-                            "content": { "type": "string" }
+                            "content": { "type": "string" },
+                            "encoding": { "type": "string", "enum": ["utf8", "base64"], "default": "utf8" }
                         },
                         "required": ["path", "content"]
                     }
@@ -473,18 +476,42 @@ impl ComputerControlMcp {
                     .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or("Missing 'path' argument")?;
-                let max_bytes = args
-                    .get("maxBytes")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(65_536)
-                    .min(262_144) as usize;
+                let encoding = args
+                    .get("encoding")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("utf8")
+                    .to_lowercase();
+                let is_base64 = encoding == "base64";
+                let max_bytes = if is_base64 {
+                    args.get("maxBytes")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(10 * 1024 * 1024)
+                        .min(16 * 1024 * 1024) as usize
+                } else {
+                    args.get("maxBytes")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(65_536)
+                        .min(262_144) as usize
+                };
                 let safe_path = self.policy.validate_sandbox_path(path).await?;
                 let bytes = tokio::fs::read(&safe_path)
                     .await
                     .map_err(|e| e.to_string())?;
-                let slice = &bytes[..bytes.len().min(max_bytes)];
-                let text = String::from_utf8_lossy(slice).to_string();
-                Ok(vec![json!({ "type": "text", "text": text })])
+                if is_base64 {
+                    if bytes.len() > max_bytes {
+                        return Err(format!(
+                            "File size ({} bytes) exceeds maxBytes limit ({})",
+                            bytes.len(),
+                            max_bytes
+                        ));
+                    }
+                    let encoded = B64.encode(&bytes);
+                    Ok(vec![json!({ "type": "text", "text": encoded })])
+                } else {
+                    let slice = &bytes[..bytes.len().min(max_bytes)];
+                    let text = String::from_utf8_lossy(slice).to_string();
+                    Ok(vec![json!({ "type": "text", "text": text })])
+                }
             }
 
             "fs_write" => {
@@ -499,16 +526,36 @@ impl ComputerControlMcp {
                     .get("content")
                     .and_then(|v| v.as_str())
                     .ok_or("Missing 'content' argument")?;
+                let encoding = args
+                    .get("encoding")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("utf8")
+                    .to_lowercase();
                 let safe_path = self.policy.validate_sandbox_path(path).await?;
                 if let Some(parent) = safe_path.parent() {
                     tokio::fs::create_dir_all(parent)
                         .await
                         .map_err(|e| e.to_string())?;
                 }
-                tokio::fs::write(&safe_path, content.as_bytes())
+                let payload_bytes: Vec<u8> = match encoding.as_str() {
+                    "base64" => {
+                        let trimmed = content.trim();
+                        let b64_part = trimmed
+                            .strip_prefix("data:")
+                            .and_then(|rest| rest.split_once(";base64,"))
+                            .map(|(_, data)| data)
+                            .unwrap_or(trimmed);
+                        let compact: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
+                        B64.decode(compact.as_bytes())
+                            .map_err(|e| format!("Invalid base64 content: {}", e))?
+                    }
+                    "utf8" | "utf-8" | "" => content.as_bytes().to_vec(),
+                    other => return Err(format!("Unsupported encoding '{}'; use 'utf8' or 'base64'", other)),
+                };
+                tokio::fs::write(&safe_path, &payload_bytes)
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok(vec![json!({ "type": "text", "text": format!("Wrote {} bytes to {}", content.len(), safe_path.display()) })])
+                Ok(vec![json!({ "type": "text", "text": format!("Wrote {} bytes to {}", payload_bytes.len(), safe_path.display()) })])
             }
 
             "fs_search" => {
