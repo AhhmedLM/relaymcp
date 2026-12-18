@@ -1,0 +1,29 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+bun.lock
+.env
+.env.*
+*.log
+desktop/target/
+desktop/node_modules/
+desktop/dist/
+desktop/bun.lock
+desktop/src-tauri/target/
+.DS_Store
+
+# Remote VM home dotfiles (never track)
+/.android/
+/.bash_logout
+/.bashrc
+/.cache/
+/.cargo/
+/.config/
+/.gemini/
+/.gitconfig
+/.gradle/
+/.local/
+/.npm/
+/.profile
+/.rustup/
+/.ssh/

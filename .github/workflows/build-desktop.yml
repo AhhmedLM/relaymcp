@@ -1,0 +1,70 @@
+name: Build & Release RelayMCP Windows Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+      - 'desktop-v*'
+
+jobs:
+  test-platform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run relaymcp-core Rust unit tests & build CLI
+        working-directory: desktop
+        run: |
+          cargo test -p relaymcp-core
+          cargo build -p relaymcp-core --bin relaymcp-cli
+      - name: Run Cloud Relay + Live Rust E2E tests
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+          npm test
+
+  build-windows:
+    needs: test-platform
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Build relaymcp-cli.exe (Windows)
+        working-directory: desktop
+        run: cargo build --release -p relaymcp-core --bin relaymcp-cli
+      - name: Build Windows MSI & NSIS Installers (Tauri v2)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: v__VERSION__
+          releaseName: 'RelayMCP v__VERSION__'
+          releaseBody: |
+            ## RelayMCP v__VERSION__ — First Official Release
+
+            - **Live Cloud Platform**: https://relaymcp-1011572866179.europe-west2.run.app
+            - **Windows Desktop Client (Rust + Tauri v2)**: `.msi` and `.exe` installers attached below, plus standalone `relaymcp-cli.exe`.
+            - **Built-in Computer Control MCP**: Modular GUI, Shell, Sandboxed Filesystem, and System Telemetry with live HITL approvals and Kill Switch.
+            - **Remote MCP Protocols**: Streamable HTTP + Legacy SSE, OAuth 2.1 (PKCE + DCR), and Scoped Bearer API Keys.
+          releaseDraft: false
+          prerelease: false
+      - name: Attach relaymcp-cli.exe to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" desktop/target/release/relaymcp-cli.exe --clobber

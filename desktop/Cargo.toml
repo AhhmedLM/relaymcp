@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/relaymcp-core",
+  "src-tauri",
+]
+default-members = ["crates/relaymcp-core"]

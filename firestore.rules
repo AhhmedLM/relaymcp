@@ -1,0 +1,152 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - devices/{deviceId}: ownerId (string, immutable, <=128), name (string, 1..100), os (windows|macos|linux, immutable), status (online|offline, immutable), gatewayEnabled (bool), killSwitchActive (bool, immutable), e2eeSalt (string, optional, <=128), deviceTokenHash (string, optional, <=128), computerControlConfig (map, optional, <=20 keys), lastSeenAt (string, optional, <=64), createdAt (string, optional, <=64)
+// - mcpServers/{serverId}: ownerId (string, immutable, <=128), deviceId (string, immutable, <=128, must reference caller-owned device), slug (string, immutable, 1..64, ^[a-z0-9][a-z0-9_-]{0,62}$), name (string, 1..100), source (string, immutable, <=40), transport (stdio|http|sse|builtin), command (string, optional, <=500), args (list, optional, <=50), localUrl (string, optional, <=500), encryptedEnv (string, optional, <=16000), encryptedEnvIv (string, optional, <=64), enabled (bool), status (running|stopped|error|ready), tools (list, optional, <=200), updatedAt (string, optional, <=64)
+// - apiKeys/{keyId}: server-written scoped Bearer API key hashes (ownerId read-only)
+// - approvalRequests/{requestId}: server-written live HITL approval requests (ownerId read-only)
+// - auditLogs/{logId}: server-written immutable audit log (ownerId read-only)
+// - pairingSessions/{code}, oauthClients/{clientId}, oauthCodes/{codeHash}, oauthTokens/{tokenHash}: strictly server-only (firebase-admin)
+//
+// Access Matrix:
+// - devices: get/list -> owner (ownerId == auth.uid); create/delete -> server only; update -> owner (only name, gatewayEnabled mutable, schema validated)
+// - mcpServers: get/list/delete -> owner; create -> owner (with verified parent device ownership + schema validated); update -> owner (ownerId/deviceId/slug/source immutable + schema validated)
+// - apiKeys, approvalRequests, auditLogs: get/list -> owner; create/update/delete -> server only (false)
+// - pairingSessions, oauthClients, oauthCodes, oauthTokens: read/write -> server only (false)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function ownsDevice(deviceId) {
+      return isAuthenticated()
+        && deviceId is string
+        && deviceId.size() > 0
+        && deviceId.size() <= 128
+        && exists(/databases/$(database)/documents/devices/$(deviceId))
+        && get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalList(data, field, maxLen) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxLen);
+    }
+
+    function isValidDevice(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'os', 'status', 'gatewayEnabled', 'killSwitchActive'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'os', 'status', 'gatewayEnabled', 'killSwitchActive',
+          'e2eeSalt', 'deviceTokenHash', 'computerControlConfig', 'lastSeenAt', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.os is string && data.os in ['windows', 'macos', 'linux']
+        && data.status is string && data.status in ['online', 'offline']
+        && data.gatewayEnabled is bool
+        && data.killSwitchActive is bool
+        && isOptionalString(data, 'e2eeSalt', 128)
+        && isOptionalString(data, 'deviceTokenHash', 128)
+        && (!('computerControlConfig' in data) || (data.computerControlConfig is map && data.computerControlConfig.keys().size() <= 20))
+        && isOptionalString(data, 'lastSeenAt', 64)
+        && isOptionalString(data, 'createdAt', 64);
+    }
+
+    function isValidMcpServer(data) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'slug', 'name', 'source', 'transport', 'enabled', 'status'])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'slug', 'name', 'source', 'transport',
+          'command', 'args', 'localUrl', 'encryptedEnv', 'encryptedEnvIv',
+          'enabled', 'status', 'tools', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.deviceId is string && data.deviceId.size() > 0 && data.deviceId.size() <= 128
+        && data.slug is string && data.slug.size() > 0 && data.slug.size() <= 64
+        && data.slug.matches('^[a-z0-9][a-z0-9_-]{0,62}$')
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.source is string && data.source.size() > 0 && data.source.size() <= 40
+        && data.transport is string && data.transport in ['stdio', 'http', 'sse', 'builtin']
+        && data.enabled is bool
+        && data.status is string && data.status in ['running', 'stopped', 'error', 'ready']
+        && isOptionalString(data, 'command', 500)
+        && isOptionalList(data, 'args', 50)
+        && isOptionalString(data, 'localUrl', 500)
+        && isOptionalString(data, 'encryptedEnv', 16000)
+        && isOptionalString(data, 'encryptedEnvIv', 64)
+        && isOptionalList(data, 'tools', 200)
+        && isOptionalString(data, 'updatedAt', 64);
+    }
+
+    match /devices/{deviceId} {
+      allow get, list: if isDocOwner();
+      allow create, delete: if false;
+      allow update: if isDocOwner()
+        && isValidDevice(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'gatewayEnabled'])
+        && areImmutableFieldsUnchanged([
+          'ownerId', 'os', 'status', 'killSwitchActive',
+          'e2eeSalt', 'deviceTokenHash', 'computerControlConfig', 'lastSeenAt', 'createdAt'
+        ]);
+    }
+
+    match /mcpServers/{serverId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidMcpServer(request.resource.data)
+        && ownsDevice(request.resource.data.deviceId)
+        && request.resource.data.source == 'manual';
+      allow update: if isDocOwner()
+        && isValidMcpServer(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'deviceId', 'slug', 'source']);
+      allow delete: if isDocOwner();
+    }
+
+    match /apiKeys/{keyId} {
+      allow get, list: if isDocOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /approvalRequests/{requestId} {
+      allow get, list: if isDocOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isDocOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /pairingSessions/{code} {
+      allow read, write: if false;
+    }
+
+    match /oauthClients/{clientId} {
+      allow read, write: if false;
+    }
+
+    match /oauthCodes/{codeHash} {
+      allow read, write: if false;
+    }
+
+    match /oauthTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

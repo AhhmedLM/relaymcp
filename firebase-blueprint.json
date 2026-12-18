@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "Device": {
+      "title": "Linked Desktop Device",
+      "description": "A user computer running the RelayMCP Rust desktop client connected via outbound WebSocket.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "os": { "type": "string", "pattern": "^(windows|macos|linux)$" },
+        "status": { "type": "string", "pattern": "^(online|offline)$" },
+        "gatewayEnabled": { "type": "boolean" },
+        "killSwitchActive": { "type": "boolean" },
+        "e2eeSalt": { "type": "string", "maxLength": 128 },
+        "deviceTokenHash": { "type": "string", "maxLength": 128 },
+        "computerControlConfig": { "type": "object" },
+        "lastSeenAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "name", "os", "status", "gatewayEnabled", "killSwitchActive"]
+    },
+    "McpServer": {
+      "title": "Local MCP Server",
+      "description": "A discovered, manually added, or built-in MCP server exposed through a device tunnel.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "source": { "type": "string", "maxLength": 40 },
+        "transport": { "type": "string", "pattern": "^(stdio|http|sse|builtin)$" },
+        "command": { "type": "string", "maxLength": 500 },
+        "args": { "type": "array" },
+        "localUrl": { "type": "string", "maxLength": 500 },
+        "encryptedEnv": { "type": "string", "maxLength": 16000 },
+        "encryptedEnvIv": { "type": "string", "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "status": { "type": "string", "pattern": "^(running|stopped|error|ready)$" },
+        "tools": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "deviceId", "slug", "name", "transport", "enabled", "status"]
+    },
+    "ApiKey": {
+      "title": "Scoped Remote MCP API Key",
+      "description": "Bearer API key record (hash only) authorizing external AI agents to call Remote MCP endpoints.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "keyPrefix": { "type": "string", "maxLength": 24 },
+        "keyHash": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "serverSlug": { "type": "string", "maxLength": 64 },
+        "scopes": { "type": "array" },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "lastUsedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "name", "keyPrefix", "keyHash", "revoked"]
+    },
+    "ApprovalRequest": {
+      "title": "Human-in-the-Loop Tool Approval Request",
+      "description": "Pending or decided approval request triggered when a remote agent invokes a guarded local tool.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "serverSlug": { "type": "string", "maxLength": 64 },
+        "toolName": { "type": "string", "maxLength": 128 },
+        "argumentsPreview": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "pattern": "^(pending|approved|denied|expired)$" },
+        "decidedVia": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "decidedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "deviceId", "serverSlug", "toolName", "status"]
+    },
+    "AuditLog": {
+      "title": "Tool Invocation Audit Log",
+      "description": "Immutable server-written audit trail for Remote MCP and Computer Control calls.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "serverSlug": { "type": "string", "maxLength": 64 },
+        "toolName": { "type": "string", "maxLength": 128 },
+        "principalType": { "type": "string", "pattern": "^(oauth|apikey|system)$" },
+        "decision": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "pattern": "^(ok|error)$" },
+        "durationMs": { "type": "number" },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "deviceId", "serverSlug", "toolName", "principalType", "decision", "status", "timestamp"]
+    },
+    "PairingSession": {
+      "title": "Device Pairing Session",
+      "description": "Server-managed ephemeral device code flow session for linking a desktop client.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 16 },
+        "deviceName": { "type": "string", "maxLength": 100 },
+        "os": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "pattern": "^(pending|claimed|consumed|expired)$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["code", "deviceName", "os", "status", "expiresAt"]
+    },
+    "OAuthClient": {
+      "title": "OAuth 2.1 Dynamic Client",
+      "description": "Server-managed RFC 7591 registered OAuth client.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 128 },
+        "redirectUris": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["clientId", "clientName", "redirectUris"]
+    },
+    "OAuthCode": {
+      "title": "OAuth 2.1 PKCE Authorization Code",
+      "description": "Server-managed short-lived authorization code hash.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "redirectUri": { "type": "string", "maxLength": 500 },
+        "codeChallenge": { "type": "string", "maxLength": 256 },
+        "scopes": { "type": "array" },
+        "used": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["clientId", "ownerId", "redirectUri", "codeChallenge", "used", "expiresAt"]
+    },
+    "OAuthToken": {
+      "title": "OAuth 2.1 Token Record",
+      "description": "Server-managed hashed access/refresh token.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "scopes": { "type": "array" },
+        "tokenType": { "type": "string", "pattern": "^(access|refresh)$" },
+        "revoked": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["clientId", "ownerId", "tokenType", "revoked", "expiresAt"]
+    }
+  },
+  "firestore": {
+    "/devices/{deviceId}": {
+      "schema": "Device",
+      "description": "User-owned desktop devices running RelayMCP."
+    },
+    "/mcpServers/{serverId}": {
+      "schema": "McpServer",
+      "description": "Local MCP server configurations (with E2EE encrypted env) per device."
+    },
+    "/apiKeys/{keyId}": {
+      "schema": "ApiKey",
+      "description": "Scoped Bearer API keys for Remote MCP access."
+    },
+    "/approvalRequests/{requestId}": {
+      "schema": "ApprovalRequest",
+      "description": "Real-time Human-in-the-Loop tool approval queue."
+    },
+    "/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable audit log of Remote MCP tool calls."
+    },
+    "/pairingSessions/{code}": {
+      "schema": "PairingSession",
+      "description": "Server-owned pairing sessions for desktop device code flow."
+    },
+    "/oauthClients/{clientId}": {
+      "schema": "OAuthClient",
+      "description": "Server-owned OAuth 2.1 dynamically registered clients."
+    },
+    "/oauthCodes/{codeHash}": {
+      "schema": "OAuthCode",
+      "description": "Server-owned OAuth 2.1 authorization codes."
+    },
+    "/oauthTokens/{tokenHash}": {
+      "schema": "OAuthToken",
+      "description": "Server-owned OAuth 2.1 access and refresh tokens."
+    }
+  }
+}

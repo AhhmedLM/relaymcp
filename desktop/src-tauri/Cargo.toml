@@ -1,0 +1,20 @@
+[package]
+name = "relaymcp-desktop"
+version = "1.0.0"
+edition = "2021"
+description = "RelayMCP official Windows-first desktop client built with Rust and Tauri v2"
+
+[lib]
+name = "relaymcp_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+relaymcp-core = { path = "../crates/relaymcp-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+tokio = { version = "1.43", features = ["full"] }

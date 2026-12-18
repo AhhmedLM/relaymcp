@@ -1,0 +1,9 @@
+.git/
+.gitignore
+.env
+.env.*
+desktop/
+tests/
+.github/
+*.log
+README.md
