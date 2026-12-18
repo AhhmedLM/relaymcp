@@ -67,7 +67,7 @@ async function authenticateMcpCaller(req, store, deviceId, serverSlug) {
   };
 }
 
-export function createMcpGatewayRouter({ store, relayBus }) {
+export function createMcpGatewayRouter({ store, relayBus, colabBridge }) {
   const router = express.Router();
   /** @type {Map<string, { res: any, deviceId: string, serverSlug: string, ownerId: string, principalType: string }>} */
   const sseSessions = new Map();
@@ -118,6 +118,31 @@ export function createMcpGatewayRouter({ store, relayBus }) {
           error: { code: -32002, message: 'Unified gateway endpoint is disabled on this device' },
         },
       };
+    }
+
+    // Cloud-hosted Google Colab MCP device (no local desktop tunnel required)
+    const isColabDevice =
+      Boolean(colabBridge) && (deviceId.startsWith('colab_') || serverSlug === 'colab');
+    if (isColabDevice) {
+      const startedAt = Date.now();
+      const rpcReply = await colabBridge.handleJsonRpc({ ownerId: auth.ownerId, deviceId, rpc });
+      if (rpc?.method === 'tools/call') {
+        const isErr = Boolean(rpcReply?.error || rpcReply?.result?.isError);
+        await store
+          .setDoc('auditLogs', randomId('log'), {
+            ownerId: auth.ownerId,
+            deviceId,
+            serverSlug,
+            toolName: String(rpc?.params?.name || 'unknown').slice(0, 128),
+            principalType: auth.principalType,
+            decision: 'allowed',
+            status: isErr ? 'error' : 'ok',
+            durationMs: Date.now() - startedAt,
+            timestamp: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+      return { httpStatus: 200, body: rpcReply };
     }
 
     if (!relayBus.isDeviceOnline(deviceId)) {
