@@ -335,11 +335,56 @@ export function ColabCloudCard({ onConnected }: ColabCloudCardProps) {
             </div>
           )}
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-amber-200">
+                  {isAr ? 'من أين تجلب التوكن (ya29...)؟' : 'Where do I get the Access Token (ya29...)?'}
+                </span>
+                <a
+                  href="https://developers.google.com/oauthplayground/?scopes=openid%20https://www.googleapis.com/auth/userinfo.email%20https://www.googleapis.com/auth/colaboratory"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {isAr ? 'فتح Google OAuth Playground' : 'Open Google OAuth Playground'}
+                </a>
+              </div>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-zinc-300 leading-relaxed">
+                <li>
+                  {isAr
+                    ? 'افتح الرابط أعلاه (صلاحيات Colab مضافة تلقائياً) ثم اضغط Authorize APIs.'
+                    : 'Open the link above (Colab scopes are pre-filled) and click Authorize APIs.'}
+                </li>
+                <li>
+                  {isAr
+                    ? 'اضغط Exchange authorization code for tokens.'
+                    : 'Click Exchange authorization code for tokens.'}
+                </li>
+                <li>
+                  {isAr
+                    ? 'انسخ Access token (يبدأ بـ ya29.) والصقه بالأسفل، ثم اضغط حفظ وربط Colab.'
+                    : 'Copy the Access token (starts with ya29.) and paste it below, then click Save & Connect Colab.'}
+                </li>
+              </ol>
+              <div className="pt-1">
+                <div className="text-[10px] text-zinc-400 mb-1">
+                  {isAr ? 'أو من سطر الأوامر (gcloud):' : 'Or via CLI (gcloud):'}
+                </div>
+                <code
+                  dir="ltr"
+                  className="block overflow-x-auto rounded bg-zinc-950 border border-zinc-800 px-2 py-1 text-[10px] text-zinc-300 select-all"
+                >
+                  gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
+                </code>
+              </div>
+            </div>
+
             <label className="block text-[11px] text-zinc-400">
               {isAr
-                ? 'أو الصق Google Access Token مباشرة (مع Refresh Token اختياري):'
-                : 'Or paste a Google Access Token directly (optional Refresh Token):'}
+                ? 'الصق Google Access Token مباشرة (مع Refresh Token اختياري):'
+                : 'Paste a Google Access Token directly (optional Refresh Token):'}
             </label>
             <input
               type="password"
@@ -363,6 +408,16 @@ export function ColabCloudCard({ onConnected }: ColabCloudCardProps) {
             <summary className="cursor-pointer hover:text-zinc-200">
               {isAr ? 'إعدادات OAuth مخصصة (اختياري)' : 'Custom OAuth Client (optional)'}
             </summary>
+            <div className="mt-2 space-y-2">
+              <a
+                href="https://console.cloud.google.com/apis/credentials?utm_source=antigravity"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+              >
+                <ExternalLink className="h-3 w-3" />
+                {isAr ? 'إنشاء OAuth Client من Google Cloud Console' : 'Create OAuth Client in Google Cloud Console'}
+              </a>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               <input
                 value={clientId}
@@ -379,6 +434,7 @@ export function ColabCloudCard({ onConnected }: ColabCloudCardProps) {
                 dir="ltr"
                 className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
+            </div>
             </div>
           </details>
 
