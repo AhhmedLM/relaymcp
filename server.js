@@ -7,7 +7,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 import { createApiRouter } from './server/api.js';
-import { ColabBridge } from './server/colabBridge.js';
+import { ColabMcpService, createColabRouter } from './server/colabMcp.js';
 import { createMcpGatewayRouter } from './server/mcpGateway.js';
 import { createOAuthRouter } from './server/oauth2.js';
 import { InMemoryRelayBus } from './server/relayBus.js';
@@ -16,10 +16,10 @@ import { FirestoreStore, sha256 } from './server/store.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export function createServerApp({ store, relayBus, colabBridge } = {}) {
+export function createServerApp({ store, relayBus, colabMcp } = {}) {
   const activeStore = store || new FirestoreStore();
   const activeRelayBus = relayBus || new InMemoryRelayBus({ store: activeStore });
-  const activeColabBridge = colabBridge || new ColabBridge({ store: activeStore });
+  const activeColabMcp = colabMcp || new ColabMcpService({ store: activeStore });
 
   const app = express();
   app.set('trust proxy', 1);
@@ -55,23 +55,11 @@ export function createServerApp({ store, relayBus, colabBridge } = {}) {
     }
   }
 
-  // Mount OAuth 2.1, Remote MCP Gateway, and REST API routers
+  // Mount OAuth 2.1, Remote MCP Gateway, Cloud Colab, and REST API routers
   app.use(createOAuthRouter({ store: activeStore, requireFirebaseUser }));
-  app.use(
-    createMcpGatewayRouter({
-      store: activeStore,
-      relayBus: activeRelayBus,
-      colabBridge: activeColabBridge,
-    })
-  );
-  app.use(
-    createApiRouter({
-      store: activeStore,
-      relayBus: activeRelayBus,
-      colabBridge: activeColabBridge,
-      requireFirebaseUser,
-    })
-  );
+  app.use(createMcpGatewayRouter({ store: activeStore, relayBus: activeRelayBus, colabMcp: activeColabMcp }));
+  app.use(createColabRouter({ colabMcp: activeColabMcp, requireFirebaseUser }));
+  app.use(createApiRouter({ store: activeStore, relayBus: activeRelayBus, requireFirebaseUser }));
 
   // Serve built React SPA if dist/ exists
   const distDir = path.join(__dirname, 'dist');
@@ -163,7 +151,7 @@ export function createServerApp({ store, relayBus, colabBridge } = {}) {
     }
   });
 
-  return { app, server, wss, store: activeStore, relayBus: activeRelayBus };
+  return { app, server, wss, store: activeStore, relayBus: activeRelayBus, colabMcp: activeColabMcp };
 }
 
 // Start server when executed directly (`node server.js`)

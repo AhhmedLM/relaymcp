@@ -1,285 +1,368 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
 import { WebSocketServer } from 'ws';
 import { createServerApp } from '../server.js';
-import { ColabBridge } from '../server/colabBridge.js';
+import { ColabMcpService } from '../server/colabMcp.js';
 import { MemoryTestStore } from '../server/store.js';
 
-async function startMockColabBackend() {
-  const files = new Map(); // relPath -> { format, content }
-  let assigned = [
-    {
-      endpoint: 'm-s-test-ep-1',
-      variant: 'GPU',
-      accelerator: 'T4',
-      runtimeProxyInfo: {
-        url: '',
-        token: 'proxy_tok_123',
-        tokenExpiresInSeconds: 3600,
-      },
-    },
-  ];
-  const executedCode = [];
+async function startMockColabServer() {
+  const state = {
+    assignments: [],
+    files: new Map([
+      ['/content/hello.txt', { name: 'hello.txt', path: 'content/hello.txt', type: 'file', format: 'text', content: 'hi from colab' }],
+    ]),
+    tokenCalls: 0,
+  };
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
     const chunks = [];
-    for await (const c of req) chunks.push(c);
-    const bodyText = Buffer.concat(chunks).toString('utf8');
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const bodyStr = Buffer.concat(chunks).toString('utf8');
 
-    // Colab tunnel endpoints (with XSSI prefix!)
-    if (url.pathname === '/tun/m/assignments') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(`)]}'\n${JSON.stringify({ assignments: assigned })}`);
-    }
-    if (url.pathname === '/tun/m/ccu-info') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(`)]}'\n${JSON.stringify({ currentBalance: 42.5, consumptionRateHourly: 1.96, assignmentsCount: assigned.length })}`);
-    }
-    if (url.pathname === '/tun/m/assign') {
-      const ep = 'm-s-new-ep-2';
-      const entry = {
-        endpoint: ep,
-        variant: url.searchParams.get('variant') || 'DEFAULT',
-        accelerator: url.searchParams.get('accelerator') || 'NONE',
-        runtimeProxyInfo: {
-          url: assigned[0].runtimeProxyInfo.url,
-          token: 'proxy_tok_123',
-          tokenExpiresInSeconds: 3600,
-        },
-      };
-      assigned.push(entry);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(`)]}'\n${JSON.stringify(entry)}`);
-    }
-    if (url.pathname.startsWith('/tun/m/unassign/')) {
-      const ep = decodeURIComponent(url.pathname.replace('/tun/m/unassign/', ''));
-      if (req.method === 'GET') {
+      // Colab Tunnel API
+      if (url.pathname === '/tun/m/assignments') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(`)]}'\n${JSON.stringify({ token: 'xsrf_abc' })}`);
+        return res.end(`)]}'\n${JSON.stringify({ assignments: state.assignments })}`);
       }
-      assert.equal(req.headers['x-goog-colab-token'], 'xsrf_abc');
-      assigned = assigned.filter((a) => a.endpoint !== ep);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(`)]}'\n{}`);
-    }
-    if (url.pathname.endsWith('/keep-alive/')) {
-      res.writeHead(200);
-      return res.end('ok');
-    }
 
-    // Jupyter Proxy Auth check
-    if (url.pathname.startsWith('/api/')) {
-      assert.equal(req.headers['x-colab-runtime-proxy-token'], 'proxy_tok_123');
-    }
+      if (url.pathname === '/tun/m/ccu-info') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(`)]}'\n${JSON.stringify({ currentBalance: 98.5, consumptionRateHourly: 1.2 })}`);
+      }
 
-    // Jupyter Contents API
-    if (url.pathname.startsWith('/api/contents')) {
-      const rel = decodeURIComponent(url.pathname.replace(/^\/api\/contents\/?/, ''));
-      if (req.method === 'PUT') {
-        const body = JSON.parse(bodyText || '{}');
-        if (body.type === 'file') {
-          files.set(rel, { format: body.format || 'text', content: body.content });
-        }
+      if (url.pathname === '/tun/m/assign' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(`)]}'\n${JSON.stringify({ token: 'xsrf_assign_1', acc: 'T4', nbh: 'x', variant: 'GPU' })}`);
+      }
+
+      if (url.pathname === '/tun/m/assign' && req.method === 'POST') {
+        const proxyUrl = `http://127.0.0.1:${server.address().port}`;
+        const acc = url.searchParams.get('accelerator') || 'NONE';
+        const assignment = {
+          endpoint: `m-s-mock-${state.assignments.length + 1}`,
+          accelerator: acc,
+          variant: acc === 'NONE' ? 0 : 1,
+          machineShape: 0,
+          runtimeProxyInfo: {
+            token: 'proxy_tok_123',
+            tokenExpiresInSeconds: 3600,
+            url: proxyUrl,
+          },
+        };
+        state.assignments.push(assignment);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(`)]}'\n${JSON.stringify(assignment)}`);
+      }
+
+      if (url.pathname.startsWith('/tun/m/unassign/') && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(`)]}'\n${JSON.stringify({ token: 'xsrf_unassign_1' })}`);
+      }
+
+      if (url.pathname.startsWith('/tun/m/unassign/') && req.method === 'POST') {
+        const ep = decodeURIComponent(url.pathname.split('/').pop());
+        state.assignments = state.assignments.filter((a) => a.endpoint !== ep);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(`)]}'\n{}`);
+      }
+
+      // Jupyter Kernel REST API
+      if (url.pathname === '/api/kernels' && req.method === 'POST') {
         res.writeHead(201, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ name: rel.split('/').pop(), path: rel, type: body.type, size: String(body.content || '').length }));
+        return res.end(JSON.stringify({ id: 'kern_mock_1', name: 'python3' }));
       }
-      if (req.method === 'GET') {
-        if (!rel) {
-          const list = Array.from(files.entries()).map(([p, v]) => ({
-            name: p.split('/').pop(),
-            path: p,
-            type: 'file',
-            size: String(v.content || '').length,
-          }));
+      if (url.pathname === '/api/kernels/kern_mock_1' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ id: 'kern_mock_1', name: 'python3' }));
+      }
+
+      // Jupyter Contents API
+      if (url.pathname.startsWith('/api/contents/')) {
+        const relPath = '/' + decodeURIComponent(url.pathname.slice('/api/contents/'.length));
+        if (req.method === 'PUT') {
+          const parsed = JSON.parse(bodyStr || '{}');
+          state.files.set(relPath, parsed);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ path: relPath, type: 'file' }));
+        }
+        if (req.method === 'GET') {
+          if (relPath === '/content') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(
+              JSON.stringify({
+                type: 'directory',
+                path: 'content',
+                content: Array.from(state.files.entries()).map(([p, f]) => ({
+                  name: p.split('/').pop(),
+                  path: p.replace(/^\//, ''),
+                  type: 'file',
+                  size: String(f.content || '').length,
+                })),
+              })
+            );
+          }
+          const found = state.files.get(relPath);
+          if (!found) {
+            res.writeHead(404);
+            return res.end('not found');
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ type: 'directory', content: list }));
+          return res.end(JSON.stringify(found));
         }
-        const entry = files.get(rel);
-        if (!entry) {
-          res.writeHead(404);
-          return res.end('Not found');
+        if (req.method === 'DELETE') {
+          state.files.delete(relPath);
+          res.writeHead(204);
+          return res.end();
         }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ name: rel.split('/').pop(), path: rel, type: 'file', format: entry.format, content: entry.content }));
       }
-    }
 
-    // Jupyter Kernels API
-    if (url.pathname === '/api/kernels') {
-      if (req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify([{ id: 'kernel-1', name: 'python3' }]));
-      }
-      if (req.method === 'POST') {
-        res.writeHead(201, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ id: 'kernel-1', name: 'python3' }));
-      }
-    }
-
-    res.writeHead(404);
-    res.end('Unknown mock route');
+      res.writeHead(404);
+      res.end('Not found');
+    });
   });
 
   const wss = new WebSocketServer({ server });
-  wss.on('connection', (ws, req) => {
-    const u = new URL(req.url || '/', 'http://127.0.0.1');
-    assert.equal(u.searchParams.get('colab-runtime-proxy-token'), 'proxy_tok_123');
+  wss.on('connection', (ws) => {
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString('utf8'));
-      const code = String(msg.content?.code || '');
-      executedCode.push(code);
-      const parent = msg.header;
-
-      let outText = 'hello from colab kernel\n';
-      if (code.includes('subprocess.run')) {
-        outText = JSON.stringify({ exitCode: 0, stdout: 'gpu ok\n', stderr: '' }) + '\n';
-      } else if (code.includes('os.remove')) {
-        outText = JSON.stringify({ ok: true, removed: '/content/images/test.png' }) + '\n';
+      if (msg.header?.msg_type === 'execute_request') {
+        const parent = { msg_id: msg.header.msg_id };
+        ws.send(
+          JSON.stringify({
+            msg_type: 'stream',
+            parent_header: parent,
+            content: { name: 'stdout', text: `ran:${msg.content.code}\n` },
+          })
+        );
+        ws.send(
+          JSON.stringify({
+            msg_type: 'status',
+            parent_header: parent,
+            content: { execution_state: 'idle' },
+          })
+        );
       }
-
-      ws.send(JSON.stringify({ msg_type: 'stream', parent_header: parent, content: { name: 'stdout', text: outText } }));
-      ws.send(JSON.stringify({ msg_type: 'execute_reply', parent_header: parent, content: { status: 'ok' } }));
     });
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  const mockUrl = `http://127.0.0.1:${port}`;
-  assigned[0].runtimeProxyInfo.url = mockUrl;
-  return { server, wss, mockUrl, files, executedCode };
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  return { server, wss, baseUrl, state };
 }
 
-test('Google Colab Cloud MCP bridge: auth, all 11 tools, and >4MB base64 image upload round-trip', async () => {
-  const mock = await startMockColabBackend();
+test('Cloud Colab MCP: OAuth connect -> Zero-PC Remote MCP exec/files/usage -> Kill Switch -> Disconnect', async () => {
+  const mockColab = await startMockColabServer();
   const store = new MemoryTestStore();
-  store.registerTestUser('idtoken_ahmed', { uid: 'user_ahmed', email: 'ahmed@example.com' });
-  const colabBridge = new ColabBridge({ store, colabHost: mock.mockUrl });
-  const { server, baseUrl } = createServerApp({ store, colabBridge });
+  store.registerTestUser('idtoken_alice', { uid: 'user_alice', email: 'alice@example.com' });
+
+  // Custom fetch that intercepts Google OAuth/userinfo and forwards Colab URLs to mockColab
+  const customFetch = async (urlStr, opts) => {
+    const u = String(urlStr);
+    if (u === 'https://oauth2.googleapis.com/token') {
+      mockColab.state.tokenCalls += 1;
+      return new Response(
+        JSON.stringify({
+          access_token: 'ya29.mock_colab_access',
+          refresh_token: '1//mock_colab_refresh',
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u === 'https://www.googleapis.com/oauth2/v2/userinfo') {
+      return new Response(JSON.stringify({ email: 'alice.colab@gmail.com' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fetch(urlStr, opts);
+  };
+
+  const colabMcp = new ColabMcpService({
+    store,
+    fetchImpl: customFetch,
+    colabDomain: mockColab.baseUrl,
+  });
+
+  const { server } = createServerApp({ store, colabMcp });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const relayUrl = `http://127.0.0.1:${server.address().port}`;
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // 1. Initially disconnected
-    const st0 = await (await fetch(`${relayUrl}/api/colab/status`, {
-      headers: { Authorization: 'Bearer idtoken_ahmed' },
-    })).json();
-    assert.equal(st0.connected, false);
-
-    // 2. Complete auth with token (creates colab_* device + mcpServers entry)
-    const connRes = await (await fetch(`${relayUrl}/api/colab/auth/complete`, {
+    // 1. Start & Complete Colab OAuth flow
+    const startRes = await fetch(`${baseUrl}/api/colab/auth/start`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer idtoken_ahmed' },
-      body: JSON.stringify({ accessToken: 'ya29.fake_test_token', email: 'ahmed@example.com', expiresIn: 3600 }),
-    })).json();
-    assert.equal(connRes.connected, true);
-    assert.ok(connRes.deviceId.startsWith('colab_'));
+      headers: { Authorization: 'Bearer idtoken_alice' },
+    });
+    assert.equal(startRes.status, 200);
+    const { state, authUrl } = await startRes.json();
+    assert.ok(authUrl.includes('accounts.google.com/o/oauth2/auth'));
+    assert.ok(authUrl.includes('colaboratory'));
 
-    // 3. Create API key scoped to colab device
-    const { apiKey } = await (await fetch(`${relayUrl}/api/keys`, {
+    const completeRes = await fetch(`${baseUrl}/api/colab/auth/complete`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer idtoken_ahmed' },
-      body: JSON.stringify({ name: 'Colab Key', deviceId: connRes.deviceId, serverSlug: 'colab' }),
-    })).json();
-
-    const mcpCall = async (body) => {
-      const r = await fetch(`${relayUrl}/mcp/${connRes.deviceId}/colab`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(body),
-      });
-      assert.equal(r.status, 200);
-      return r.json();
-    };
-
-    // 4. tools/list returns all 11 Colab tools
-    const list = await mcpCall({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 11);
-    for (const expected of [
-      'colab_new_session',
-      'colab_sessions',
-      'colab_exec',
-      'colab_shell',
-      'colab_install',
-      'colab_ls',
-      'colab_read_file',
-      'colab_write_file',
-      'colab_rm',
-      'colab_stop_session',
-      'colab_usage',
-    ]) {
-      assert.ok(names.includes(expected), `Missing tool ${expected}`);
-    }
-
-    // 5. colab_usage & colab_sessions
-    const usage = JSON.parse((await mcpCall({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'colab_usage', arguments: {} } })).result.content[0].text);
-    assert.equal(usage.currentBalance, 42.5);
-
-    const sessions = JSON.parse((await mcpCall({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'colab_sessions', arguments: {} } })).result.content[0].text);
-    assert.equal(sessions.count, 1);
-    assert.equal(sessions.sessions[0].accelerator, 'T4');
-    assert.equal(sessions.sessions[0].proxyToken, undefined);
-
-    // 6. Direct >4MB base64 PNG data URI upload via colab_write_file -> colab_read_file
-    const rawBytes = crypto.randomBytes(3_500_000); // ~4.67MB base64
-    const b64 = rawBytes.toString('base64');
-    const writeOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0',
-      id: 4,
-      method: 'tools/call',
-      params: {
-        name: 'colab_write_file',
-        arguments: { path: '/content/images/test.png', content: `data:image/png;base64,${b64}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer idtoken_alice',
       },
-    })).result.content[0].text);
-    assert.equal(writeOut.ok, true);
-    assert.equal(writeOut.encoding, 'base64');
-    assert.equal(writeOut.bytesWritten, rawBytes.length);
-    assert.equal(writeOut.method, 'jupyter_contents_api');
+      body: JSON.stringify({ state, code: '4/0MockAuthCode' }),
+    });
+    assert.equal(completeRes.status, 200);
+    const completed = await completeRes.json();
+    assert.equal(completed.connected, true);
+    assert.equal(completed.email, 'alice.colab@gmail.com');
+    assert.ok(completed.deviceId.startsWith('colab_'));
 
-    const readOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0',
-      id: 5,
-      method: 'tools/call',
-      params: { name: 'colab_read_file', arguments: { path: '/content/images/test.png', encoding: 'base64' } },
-    })).result.content[0].text);
-    assert.equal(readOut.content, b64);
+    const { deviceId } = completed;
 
-    // 7. colab_shell & colab_exec & colab_ls & colab_rm & colab_new_session & colab_stop_session
-    const shOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0', id: 6, method: 'tools/call',
-      params: { name: 'colab_shell', arguments: { command: 'nvidia-smi' } },
-    })).result.content[0].text);
-    assert.equal(shOut.exitCode, 0);
-    assert.equal(shOut.stdout.trim(), 'gpu ok');
+    // 2. Create API key scoped to this Cloud Colab device
+    const keyRes = await fetch(`${baseUrl}/api/keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer idtoken_alice',
+      },
+      body: JSON.stringify({ name: 'Any Agent Key', deviceId, serverSlug: 'colab' }),
+    });
+    assert.equal(keyRes.status, 201);
+    const { apiKey } = await keyRes.json();
 
-    const lsOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0', id: 7, method: 'tools/call',
-      params: { name: 'colab_ls', arguments: { path: '/content' } },
-    })).result.content[0].text);
-    assert.equal(lsOut.entries.length, 1);
+    // 3. Call MCP tools/list directly with ZERO desktop PC online!
+    const listRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    const toolNames = listBody.result.tools.map((t) => t.name);
+    assert.ok(toolNames.includes('colab_new_session'));
+    assert.ok(toolNames.includes('colab_exec'));
+    assert.ok(toolNames.includes('colab_shell'));
 
-    const newOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0', id: 8, method: 'tools/call',
-      params: { name: 'colab_new_session', arguments: { variant: 'GPU', accelerator: 'L4' } },
-    })).result.content[0].text);
-    assert.equal(newOut.ok, true);
+    // 4. Provision a T4 GPU session via MCP
+    const newSessRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'colab_new_session', arguments: { accelerator: 'T4' } },
+      }),
+    });
+    assert.equal(newSessRes.status, 200);
+    const newSessBody = await newSessRes.json();
+    const sessData = JSON.parse(newSessBody.result.content[0].text);
+    assert.equal(sessData.accelerator, 'T4');
+    assert.ok(sessData.endpoint.startsWith('m-s-mock-'));
 
-    const stopOut = JSON.parse((await mcpCall({
-      jsonrpc: '2.0', id: 9, method: 'tools/call',
-      params: { name: 'colab_stop_session', arguments: { endpoint: 'm-s-new-ep-2' } },
-    })).result.content[0].text);
-    assert.equal(stopOut.unassigned, true);
+    // 5. Execute Python code on the Colab runtime over Jupyter WebSocket
+    const execRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'colab_exec', arguments: { code: 'print(2+2)' } },
+      }),
+    });
+    assert.equal(execRes.status, 200);
+    const execBody = await execRes.json();
+    const execData = JSON.parse(execBody.result.content[0].text);
+    assert.equal(execData.stdout, 'ran:print(2+2)\n');
 
-    // 8. Verify auditLogs recorded calls
-    const logs = await store.queryDocs('auditLogs', [['ownerId', '==', 'user_ahmed']]);
-    assert.ok(logs.length >= 6);
+    // 6. Write and read file via Contents API
+    const writeRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'colab_write_file',
+          arguments: { path: '/content/app.py', content: 'print("hello")' },
+        },
+      }),
+    });
+    assert.equal(writeRes.status, 200);
+    const readRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'colab_read_file', arguments: { path: '/content/app.py' } },
+      }),
+    });
+    const readBody = await readRes.json();
+    assert.equal(JSON.parse(readBody.result.content[0].text).content, 'print("hello")');
+
+    // 7. Kill Switch blocks Cloud Colab tool calls too!
+    await fetch(`${baseUrl}/api/devices/${deviceId}/kill-switch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer idtoken_alice',
+      },
+      body: JSON.stringify({ active: true }),
+    });
+    const blockedRes = await fetch(`${baseUrl}/mcp/${deviceId}/colab`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'colab_usage', arguments: {} },
+      }),
+    });
+    const blockedBody = await blockedRes.json();
+    assert.equal(blockedBody.error.code, -32010);
+
+    // 8. Audit logs were recorded
+    const logs = await store.queryDocs('auditLogs', [['ownerId', '==', 'user_alice']]);
+    assert.ok(logs.length >= 4);
+
+    // 9. Disconnect cleans up device & tokens
+    const discRes = await fetch(`${baseUrl}/api/colab/disconnect`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer idtoken_alice' },
+    });
+    assert.equal(discRes.status, 200);
+    const statusAfter = await (
+      await fetch(`${baseUrl}/api/colab/status`, {
+        headers: { Authorization: 'Bearer idtoken_alice' },
+      })
+    ).json();
+    assert.equal(statusAfter.connected, false);
   } finally {
-    server.close();
-    mock.wss.close();
-    mock.server.close();
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => mockColab.wss.close(resolve));
+    await new Promise((resolve) => mockColab.server.close(resolve));
   }
 });

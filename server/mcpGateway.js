@@ -1,4 +1,5 @@
 import express from 'express';
+import { isCloudColabDevice } from './colabMcp.js';
 import { randomId, sha256 } from './store.js';
 
 function getOrigin(req) {
@@ -67,7 +68,7 @@ async function authenticateMcpCaller(req, store, deviceId, serverSlug) {
   };
 }
 
-export function createMcpGatewayRouter({ store, relayBus, colabBridge }) {
+export function createMcpGatewayRouter({ store, relayBus, colabMcp = null }) {
   const router = express.Router();
   /** @type {Map<string, { res: any, deviceId: string, serverSlug: string, ownerId: string, principalType: string }>} */
   const sseSessions = new Map();
@@ -120,29 +121,61 @@ export function createMcpGatewayRouter({ store, relayBus, colabBridge }) {
       };
     }
 
-    // Cloud-hosted Google Colab MCP device (no local desktop tunnel required)
-    const isColabDevice =
-      Boolean(colabBridge) && (deviceId.startsWith('colab_') || serverSlug === 'colab');
-    if (isColabDevice) {
+    // Cloud-hosted Google Colab MCP device (zero desktop computer required!)
+    if (isCloudColabDevice(device)) {
+      if (!colabMcp) {
+        return {
+          httpStatus: 503,
+          body: {
+            jsonrpc: '2.0',
+            id: rpc?.id ?? null,
+            error: { code: -32003, message: 'Cloud Colab MCP service is unavailable' },
+          },
+        };
+      }
+      if (serverSlug !== 'colab' && serverSlug !== 'gateway') {
+        return {
+          httpStatus: 404,
+          body: {
+            jsonrpc: '2.0',
+            id: rpc?.id ?? null,
+            error: { code: -32001, message: `Unknown server '${serverSlug}' on Cloud Colab device` },
+          },
+        };
+      }
       const startedAt = Date.now();
-      const rpcReply = await colabBridge.handleJsonRpc({ ownerId: auth.ownerId, deviceId, rpc });
-      if (rpc?.method === 'tools/call') {
-        const isErr = Boolean(rpcReply?.error || rpcReply?.result?.isError);
-        await store
-          .setDoc('auditLogs', randomId('log'), {
+      try {
+        const { rpc: rpcReply, decision } = await colabMcp.handleJsonRpc({
+          ownerId: auth.ownerId,
+          deviceId,
+          serverSlug,
+          rpc,
+        });
+        if (rpc?.method === 'tools/call') {
+          const isErr = Boolean(rpcReply?.error || rpcReply?.result?.isError);
+          await store.setDoc('auditLogs', randomId('log'), {
             ownerId: auth.ownerId,
             deviceId,
             serverSlug,
             toolName: String(rpc?.params?.name || 'unknown').slice(0, 128),
             principalType: auth.principalType,
-            decision: 'allowed',
+            decision: decision || 'allowed',
             status: isErr ? 'error' : 'ok',
             durationMs: Date.now() - startedAt,
             timestamp: new Date().toISOString(),
-          })
-          .catch(() => {});
+          });
+        }
+        return { httpStatus: 200, body: rpcReply };
+      } catch (err) {
+        return {
+          httpStatus: 502,
+          body: {
+            jsonrpc: '2.0',
+            id: rpc?.id ?? null,
+            error: { code: -32004, message: err.message },
+          },
+        };
       }
-      return { httpStatus: 200, body: rpcReply };
     }
 
     if (!relayBus.isDeviceOnline(deviceId)) {

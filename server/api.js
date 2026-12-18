@@ -46,7 +46,7 @@ function defaultComputerControlConfig(os = 'windows') {
   };
 }
 
-export function createApiRouter({ store, relayBus, colabBridge, requireFirebaseUser }) {
+export function createApiRouter({ store, relayBus, requireFirebaseUser }) {
   const router = express.Router();
 
   // Healthcheck
@@ -55,79 +55,9 @@ export function createApiRouter({ store, relayBus, colabBridge, requireFirebaseU
       ok: true,
       service: 'relaymcp-cloud',
       onlineDevices: relayBus.getOnlineDeviceIds().length,
-      colabEnabled: Boolean(colabBridge),
       timestamp: new Date().toISOString(),
     });
   });
-
-  // ---------------------------------------------------------------------------
-  // 0. Google Colab Cloud MCP Integration
-  // ---------------------------------------------------------------------------
-  if (colabBridge) {
-    router.get('/api/colab/status', requireFirebaseUser, async (req, res) => {
-      try {
-        const conn = await colabBridge.getConnection(req.user.uid);
-        if (!conn || !conn.accessToken) {
-          return res.json({
-            connected: false,
-            email: '',
-            deviceId: '',
-            expiresAt: '',
-            mcpUrl: '',
-            tools: [],
-          });
-        }
-        const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https')
-          .toString()
-          .split(',')[0]
-          .trim();
-        const host = (req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8080')
-          .toString()
-          .split(',')[0]
-          .trim();
-        const origin = `${proto}://${host}`;
-        const deviceId = conn.deviceId;
-        const srv = deviceId ? await store.getDoc('mcpServers', `${deviceId}__colab`) : null;
-        return res.json({
-          connected: true,
-          email: conn.email || '',
-          deviceId: deviceId || '',
-          expiresAt: conn.expiresAt || '',
-          mcpUrl: deviceId ? `${origin}/mcp/${deviceId}/colab` : '',
-          tools: srv?.tools || [],
-        });
-      } catch (err) {
-        return res.status(500).json({ error: err.message });
-      }
-    });
-
-    router.post('/api/colab/auth/start', requireFirebaseUser, async (req, res) => {
-      try {
-        const result = await colabBridge.startAuth(req.user.uid, req.body || {});
-        return res.json(result);
-      } catch (err) {
-        return res.status(500).json({ error: err.message });
-      }
-    });
-
-    router.post('/api/colab/auth/complete', requireFirebaseUser, async (req, res) => {
-      try {
-        const result = await colabBridge.completeAuth(req.user.uid, req.body || {});
-        return res.json(result);
-      } catch (err) {
-        return res.status(400).json({ error: err.message });
-      }
-    });
-
-    router.post('/api/colab/disconnect', requireFirebaseUser, async (req, res) => {
-      try {
-        const result = await colabBridge.disconnect(req.user.uid);
-        return res.json(result);
-      } catch (err) {
-        return res.status(500).json({ error: err.message });
-      }
-    });
-  }
 
   // ---------------------------------------------------------------------------
   // 1. Device Code Flow Pairing (Rust Desktop Client <-> Cloud Dashboard)

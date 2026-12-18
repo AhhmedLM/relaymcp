@@ -10,6 +10,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   FolderLock,
   Globe,
   KeyRound,
@@ -20,8 +21,10 @@ import {
   Plus,
   Power,
   Radio,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
   XCircle,
@@ -37,7 +40,6 @@ import {
   McpServerRecord,
   PolicyMode,
 } from '../types';
-import { ColabCloudCard } from './ColabCloudCard';
 
 type TabId = 'devices' | 'colab' | 'servers' | 'control' | 'approvals' | 'keys' | 'audit' | 'download';
 
@@ -129,6 +131,22 @@ export function Dashboard({
   const [allowedDirsText, setAllowedDirsText] = useState(DEFAULT_CONTROL.allowedDirs.join('\n'));
   const [controlSaved, setControlSaved] = useState(false);
 
+  // Google Colab Cloud (Zero PC Required)
+  const [colabStatus, setColabStatus] = useState<{
+    connected: boolean;
+    deviceId?: string;
+    email?: string;
+    connectedAt?: string;
+  }>({ connected: false });
+  const [colabAuthFlow, setColabAuthFlow] = useState<{ state: string; authUrl: string } | null>(null);
+  const [colabAuthCode, setColabAuthCode] = useState('');
+  const [colabBusy, setColabBusy] = useState(false);
+  const [colabMessage, setColabMessage] = useState<string | null>(null);
+  const [colabUsageInfo, setColabUsageInfo] = useState<{
+    usage?: Record<string, unknown>;
+    sessions?: Array<{ endpoint: string; accelerator: string; variant: unknown; machineShape: string }>;
+  } | null>(null);
+
   const origin = window.location.origin;
 
   const activeDevice = useMemo(() => {
@@ -159,6 +177,14 @@ export function Dashboard({
       authedFetch('/api/oauth/grants')
         .then((r) => r.json())
         .then((d) => setOauthGrants(d.grants || []))
+        .catch(() => {});
+    }
+    if (tab === 'colab' || tab === 'devices') {
+      authedFetch('/api/colab/status')
+        .then((r) => r.json())
+        .then((d) => {
+          if (typeof d?.connected === 'boolean') setColabStatus(d);
+        })
         .catch(() => {});
     }
   }, [tab]);
@@ -339,9 +365,84 @@ export function Dashboard({
     if (selectedDeviceId === devId) setSelectedDeviceId('');
   }
 
+  async function handleStartColabAuth() {
+    setColabBusy(true);
+    setColabMessage(null);
+    try {
+      const res = await authedFetch('/api/colab/auth/start', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to start Colab auth');
+      setColabAuthFlow({ state: data.state, authUrl: data.authUrl });
+    } catch (err: unknown) {
+      setColabMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setColabBusy(false);
+    }
+  }
+
+  async function handleCompleteColabAuth(e: React.FormEvent) {
+    e.preventDefault();
+    if (!colabAuthFlow || !colabAuthCode.trim()) return;
+    setColabBusy(true);
+    setColabMessage(null);
+    try {
+      const res = await authedFetch('/api/colab/auth/complete', {
+        method: 'POST',
+        body: JSON.stringify({ state: colabAuthFlow.state, code: colabAuthCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Colab authorization failed');
+      setColabStatus({
+        connected: true,
+        deviceId: data.deviceId,
+        email: data.email,
+        connectedAt: new Date().toISOString(),
+      });
+      setColabAuthFlow(null);
+      setColabAuthCode('');
+      setSelectedDeviceId(data.deviceId);
+      setColabMessage(`Connected: ${data.email || data.deviceId}`);
+    } catch (err: unknown) {
+      setColabMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setColabBusy(false);
+    }
+  }
+
+  async function handleCheckColabUsage() {
+    setColabBusy(true);
+    setColabMessage(null);
+    try {
+      const res = await authedFetch('/api/colab/usage', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to query Colab');
+      setColabUsageInfo(data);
+    } catch (err: unknown) {
+      setColabMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setColabBusy(false);
+    }
+  }
+
+  async function handleDisconnectColab() {
+    setColabBusy(true);
+    setColabMessage(null);
+    try {
+      const res = await authedFetch('/api/colab/disconnect', { method: 'DELETE' });
+      if (!res.ok) throw new Error('Disconnect failed');
+      setColabStatus({ connected: false });
+      setColabUsageInfo(null);
+      setColabAuthFlow(null);
+    } catch (err: unknown) {
+      setColabMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setColabBusy(false);
+    }
+  }
+
   const navItems: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'devices', label: t('navDevices'), icon: Laptop, badge: devices.length },
-    { id: 'colab', label: 'Google Colab', icon: Cloud },
+    { id: 'colab', label: t('navColab'), icon: Cloud },
     { id: 'servers', label: t('navServers'), icon: Radio, badge: deviceServers.length },
     { id: 'control', label: t('navControl'), icon: Monitor },
     { id: 'approvals', label: t('navApprovals'), icon: Bell, badge: pendingApprovals.length },
@@ -507,16 +608,9 @@ export function Dashboard({
           </div>
         )}
 
-        {/* DEDICATED GOOGLE COLAB CLOUD TAB */}
-        {tab === 'colab' && (
-          <ColabCloudCard onConnected={(id) => setSelectedDeviceId(id)} />
-        )}
-
         {/* TAB 1: DEVICES */}
         {tab === 'devices' && (
-          <div className="space-y-6">
-            <ColabCloudCard onConnected={(id) => setSelectedDeviceId(id)} />
-            <div className="grid gap-6 lg:grid-cols-12">
+          <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <Plus className="h-4 w-4 text-indigo-400" />
@@ -658,7 +752,6 @@ export function Dashboard({
                 })
               )}
             </div>
-          </div>
           </div>
         )}
 
@@ -1186,6 +1279,174 @@ export function Dashboard({
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB: GOOGLE COLAB CLOUD (ZERO PC REQUIRED) */}
+        {tab === 'colab' && (
+          <div className="max-w-3xl space-y-6">
+            <div className="rounded-2xl border border-indigo-500/30 bg-zinc-950 p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+                    <Cloud className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                      {t('colabTitle')}
+                    </h3>
+                    <p className="mt-1 text-xs text-zinc-400 leading-relaxed">{t('colabSubtitle')}</p>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                    colabStatus.connected
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                  }`}
+                >
+                  {colabStatus.connected ? t('colabConnectedBadge') : t('colabDisconnectedBadge')}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 py-3 text-xs text-zinc-300 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-400 shrink-0" />
+                <span>{t('colabToolsIncluded')}</span>
+              </div>
+
+              {colabMessage && (
+                <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+                  {colabMessage}
+                </div>
+              )}
+
+              {!colabStatus.connected ? (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    disabled={colabBusy}
+                    onClick={handleStartColabAuth}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Cloud className="h-4 w-4" />
+                    {t('colabStartAuth')}
+                  </button>
+
+                  {colabAuthFlow && (
+                    <form onSubmit={handleCompleteColabAuth} className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                      <a
+                        href={colabAuthFlow.authUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {t('colabOpenAuthLink')}
+                      </a>
+
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1.5">{t('colabPasteCodeLabel')}</label>
+                        <input
+                          value={colabAuthCode}
+                          onChange={(e) => setColabAuthCode(e.target.value)}
+                          placeholder={t('colabPasteCodePlaceholder')}
+                          dir="ltr"
+                          required
+                          className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs font-mono text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={colabBusy || !colabAuthCode.trim()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {t('colabCompleteAuth')}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-zinc-400">Google Account</span>
+                      <span className="font-mono text-zinc-100" dir="ltr">
+                        {colabStatus.email || colabStatus.deviceId}
+                      </span>
+                    </div>
+
+                    {colabStatus.deviceId && (
+                      <>
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-zinc-400">{t('colabMcpEndpoint')}</div>
+                          <div className="flex items-center gap-2" dir="ltr">
+                            <code className="flex-1 truncate rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-emerald-300">
+                              {`${origin}/mcp/${colabStatus.deviceId}/colab`}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => copyText('colab-mcp', `${origin}/mcp/${colabStatus.deviceId}/colab`)}
+                              className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              {copiedKey === 'colab-mcp' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                              {copiedKey === 'colab-mcp' ? t('copied') : t('copy')}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-zinc-400">MCP Client JSON (Cursor / Antigravity / Claude Code)</div>
+                          <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-[11px] font-mono text-indigo-200" dir="ltr">
+{JSON.stringify(
+  {
+    mcpServers: {
+      'relaymcp-colab': {
+        url: `${origin}/mcp/${colabStatus.deviceId}/colab`,
+        headers: { Authorization: 'Bearer <YOUR_RMCP_API_KEY>' },
+      },
+    },
+  },
+  null,
+  2
+)}
+                          </pre>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={colabBusy}
+                      onClick={handleCheckColabUsage}
+                      className="inline-flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${colabBusy ? 'animate-spin' : ''}`} />
+                      {t('colabCheckUsage')}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={colabBusy}
+                      onClick={handleDisconnectColab}
+                      className="inline-flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t('colabDisconnect')}
+                    </button>
+                  </div>
+
+                  {colabUsageInfo && (
+                    <pre className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-[11px] font-mono text-zinc-200" dir="ltr">
+                      {JSON.stringify(colabUsageInfo, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
